@@ -97,9 +97,7 @@
 </div>
 
 <script type="module">
-  import { auth, db } from './firebase-config.js';
-  import { createUserWithEmailAndPassword } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-auth.js";
-  import { doc, setDoc } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore.js";
+  import { supabase } from './supabase-config.js';
 
   window.showAlert = (msg) => {
     const box = document.getElementById('alertBox');
@@ -132,24 +130,27 @@
     spinner.style.display = 'block';
 
     try {
-      // 1. Create Firebase Auth user
-      const cred = await createUserWithEmailAndPassword(auth, email, password);
-
-      // 2. Save full profile to Firestore
-      await setDoc(doc(db, 'users', cred.user.uid), {
-        firstName: fname,
-        lastName:  lname,
-        email:     email,
-        currency:  currency,
-        createdAt: new Date().toISOString()
+      // 1. Create Supabase Auth user. The profile row is created automatically
+      //    by a database trigger (see supabase-schema.sql) from this metadata.
+      const { data, error } = await supabase.auth.signUp({
+        email,
+        password,
+        options: { data: { first_name: fname, last_name: lname, currency } }
       });
+      if (error) throw error;
 
-      // 3. Store complete session — same shape that all app pages expect
+      // If "Confirm email" is enabled in Supabase, there is no session until the user confirms.
+      if (!data.session) {
+        window.showAlert('Account created! Check your email to confirm your address, then log in.');
+        return;
+      }
+
+      // 2. Store complete session — same shape that all app pages expect
       const session = {
-        token: await cred.user.getIdToken(),
+        token: data.session.access_token,
         user: {
-          id:        cred.user.uid,
-          email:     cred.user.email,
+          id:        data.user.id,
+          email:     data.user.email,
           name:      `${fname} ${lname}`.trim(),
           firstName: fname,
           lastName:  lname,
@@ -158,12 +159,12 @@
       };
       localStorage.setItem('folo_session', JSON.stringify(session));
 
-      // 4. Redirect
+      // 3. Redirect
       window.location.href = 'dashboard.html';
 
     } catch (e) {
       console.error(e);
-      const msg = e.code === 'auth/email-already-in-use'
+      const msg = /already registered/i.test(e.message)
         ? 'An account with this email already exists. Try logging in.'
         : e.message;
       window.showAlert(msg);
