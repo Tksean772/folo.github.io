@@ -85,9 +85,7 @@
 </div>
 
 <script type="module">
-  import { auth, db } from './firebase-config.js';
-  import { signInWithEmailAndPassword } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-auth.js";
-  import { doc, getDoc } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore.js";
+  import { supabase } from './supabase-config.js';
 
   function showAlert(msg) {
     const box = document.getElementById('alertBox');
@@ -111,23 +109,31 @@
     spinner.style.display = 'block';
 
     try {
-      // 1. Sign in with Firebase Auth
-      const cred = await signInWithEmailAndPassword(auth, email, password);
+      // 1. Sign in with Supabase Auth
+      const { data, error } = await supabase.auth.signInWithPassword({ email, password });
+      if (error) throw error;
+      const user = data.user;
 
-      // 2. Fetch the user's profile from Firestore
-      const userDoc = await getDoc(doc(db, 'users', cred.user.uid));
-      const profile = userDoc.exists() ? userDoc.data() : {};
+      // 2. Fetch the user's profile
+      const { data: profile } = await supabase
+        .from('profiles')
+        .select('first_name, last_name, currency')
+        .eq('id', user.id)
+        .maybeSingle();
+
+      const firstName = profile?.first_name || user.user_metadata?.first_name || '';
+      const lastName  = profile?.last_name  || user.user_metadata?.last_name  || '';
 
       // 3. Build a complete session object that all app pages can use
       const session = {
-        token: await cred.user.getIdToken(),
+        token: data.session.access_token,
         user: {
-          id: cred.user.uid,
-          email: cred.user.email,
-          name: profile.firstName ? `${profile.firstName} ${profile.lastName || ''}`.trim() : (cred.user.displayName || 'User'),
-          firstName: profile.firstName || '',
-          lastName: profile.lastName || '',
-          currency: profile.currency || 'USD'
+          id: user.id,
+          email: user.email,
+          name: firstName ? `${firstName} ${lastName}`.trim() : 'User',
+          firstName,
+          lastName,
+          currency: profile?.currency || user.user_metadata?.currency || 'USD'
         }
       };
 
@@ -136,9 +142,11 @@
 
     } catch (e) {
       console.error(e);
-      const msg = e.code === 'auth/user-not-found' || e.code === 'auth/wrong-password' || e.code === 'auth/invalid-credential'
+      const msg = /invalid login credentials/i.test(e.message)
         ? 'Invalid email or password.'
-        : e.message;
+        : /email not confirmed/i.test(e.message)
+          ? 'Please confirm your email first (check your inbox), then log in.'
+          : e.message;
       showAlert(msg);
     } finally {
       btn.disabled = false;
