@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Forgot password — Folo</title>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=DM+Sans:wght@300;400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="login.css">
+</head>
+<body>
+<body>
+  <div class="auth-wrap">
+  <div class="auth-left">
+    <div class="auth-brand">
+      <a href="index.html" class="auth-logo">fo<span>lo</span></a>
+      <div class="auth-headline">Your money,<br><em>finally clear.</em></div>
+      <p class="auth-sub">Track spending, set budgets, and understand your finances — all in one honest, private tool.</p>
+    </div>
+    <div class="auth-preview">
+      <div class="preview-title">April 2026 — Overview</div>
+      <div class="preview-row">
+        <div class="preview-dot" style="background:#52b788"></div>
+        <span class="preview-label">Monthly salary</span>
+        <span class="preview-val pos">+K10,500</span>
+      </div>
+      <div class="preview-row">
+        <div class="preview-dot" style="background:#e07070"></div>
+        <span class="preview-label">Rent</span>
+        <span class="preview-val neg">−K3,000</span>
+      </div>
+      <div class="preview-row">
+        <div class="preview-dot" style="background:#e07070"></div>
+        <span class="preview-label">Groceries</span>
+        <span class="preview-val neg">−K1,700</span>
+      </div>
+      <div class="preview-row">
+        <div class="preview-dot" style="background:#52b788"></div>
+        <span class="preview-label">Net saved</span>
+        <span class="preview-val pos">K5,800</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="auth-right">
+    <div class="auth-form-wrap">
+      <div class="auth-form-title">Forgot your password?</div>
+      <div class="auth-form-sub">Enter your email and we'll send you a link to reset it. <a href="login.html">Back to log in →</a></div>
+
+      <div class="alert-box err" id="alertBox"><span id="alertIcon">⚠</span><span id="alertMsg"></span></div>
+
+      <div class="auth-field">
+        <label class="auth-label" for="email">Email address</label>
+        <input class="auth-input" id="email" type="email" placeholder="you@example.com" autocomplete="email">
+      </div>
+
+      <button class="auth-btn" id="sendBtn" onclick="handleForgot()">
+        <span id="sendBtnText">Send reset link</span>
+        <div class="spinner-sm" id="sendSpinner"></div>
+      </button>
+    </div>
+  </div>
+</div>
+
+<script type="module">
+  import { supabase } from './supabase-config.js';
+
+  function show(msg, ok) {
+    const box = document.getElementById('alertBox');
+    box.className = 'alert-box show ' + (ok ? 'ok' : 'err');
+    document.getElementById('alertIcon').textContent = ok ? '✓' : '⚠';
+    document.getElementById('alertMsg').textContent = msg;
+  }
+
+  window.handleForgot = async function () {
+    const email = document.getElementById('email').value.trim();
+    const btn = document.getElementById('sendBtn');
+    const txt = document.getElementById('sendBtnText');
+    const spinner = document.getElementById('sendSpinner');
+
+    if (!email) { show('Please enter your email address.', false); return; }
+
+    btn.disabled = true;
+    txt.textContent = 'Sending...';
+    spinner.style.display = 'block';
+
+    try {
+      const redirectTo = new URL('reset-password.html', window.location.href).href;
+      const { error } = await supabase.auth.resetPasswordForEmail(email, { redirectTo });
+      if (error) throw error;
+      // Same message whether or not the email exists, so accounts can't be probed
+      show('If an account exists for that email, a reset link is on its way. Check your inbox and spam folder.', true);
+    } catch (e) {
+      console.error(e);
+      show(/rate limit|too many/i.test(e.message)
+        ? 'Too many requests. Please wait a few minutes and try again.'
+        : e.message, false);
+    } finally {
+      btn.disabled = false;
+      txt.textContent = 'Send reset link';
+      spinner.style.display = 'none';
+    }
+  };
+
+  document.getElementById('email').addEventListener('keydown', e => { if (e.key === 'Enter') window.handleForgot(); });
+</script>
+</body>
+</html>
