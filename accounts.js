@@ -1,8 +1,5 @@
-// ─── Firestore imports ───────────────────────────────────────────────────────
-import { db } from './firebase-config.js';
-import {
-  collection, doc, getDocs, addDoc, updateDoc, deleteDoc, query, orderBy
-} from 'https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore.js';
+// ─── Supabase import ─────────────────────────────────────────────────────────
+import { supabase, ensureAuth, logoutUser } from './supabase-config.js';
 
 // ─── Session guard ────────────────────────────────────────────────────────────
 const session = JSON.parse(localStorage.getItem('folo_session') || 'null');
@@ -18,14 +15,12 @@ let accounts = [];
 let selectedColor = '#588973';
 const ACCOUNT_COLORS = ['#588973', '#3a5a8c', '#b86b5f', '#c59b5f', '#7b4f9e', '#4f8c7a'];
 
-// Helper: Firestore path for this user's accounts
-const accountsRef = () => collection(db, 'users', session.user.id, 'accounts');
-
 // ─── Load ─────────────────────────────────────────────────────────────────────
 async function loadAccounts() {
   try {
-    const snap = await getDocs(query(accountsRef(), orderBy('name')));
-    accounts = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+    const { data, error } = await supabase.from('accounts').select('*').order('name');
+    if (error) throw error;
+    accounts = data;
     renderAccounts();
     renderNetWorth();
     populateAdjustAccounts();
@@ -47,13 +42,13 @@ window.saveAccount = async function() {
   if (!name) { alert('Account name is required.'); return; }
 
   try {
-    await addDoc(accountsRef(), {
+    const { error } = await supabase.from('accounts').insert({
       name,
       type,
       balance,
-      color: selectedColor,
-      createdAt: new Date().toISOString()
+      color: selectedColor
     });
+    if (error) throw error;
     closeModal();
     document.getElementById('fName').value = '';
     document.getElementById('fBalance').value = '';
@@ -75,7 +70,8 @@ window.applyAdjust = async function() {
   }
 
   try {
-    await updateDoc(doc(db, 'users', session.user.id, 'accounts', accountId), { balance });
+    const { error } = await supabase.from('accounts').update({ balance }).eq('id', accountId);
+    if (error) throw error;
     document.getElementById('adjBalance').value = '';
     closeAdjustModal();
     await loadAccounts();
@@ -92,16 +88,17 @@ window.saveSettings = async function() {
 
   if (!name) { alert('Name is required.'); return; }
 
-  // Update Firestore profile
+  // Update profile in Supabase
   try {
     const [firstName, ...rest] = name.split(' ');
-    await updateDoc(doc(db, 'users', session.user.id), {
-      firstName,
-      lastName: rest.join(' '),
+    const { error } = await supabase.from('profiles').update({
+      first_name: firstName,
+      last_name: rest.join(' '),
       currency
-    });
+    }).eq('id', session.user.id);
+    if (error) throw error;
   } catch (err) {
-    console.error('Could not sync settings to Firestore:', err);
+    console.error('Could not sync settings to Supabase:', err);
     // Still save locally so the UI updates
   }
 
@@ -126,9 +123,9 @@ window.resetData = async function() {
   const confirmed = confirm('Reset ALL data? This will delete all your accounts and transactions. This cannot be undone.');
   if (!confirmed) return;
   try {
-    const snap = await getDocs(accountsRef());
-    const deletes = snap.docs.map(d => deleteDoc(d.ref));
-    await Promise.all(deletes);
+    // Transactions are removed automatically (ON DELETE CASCADE on account_id)
+    const { error } = await supabase.from('accounts').delete().eq('user_id', session.user.id);
+    if (error) throw error;
     await loadAccounts();
     alert('All account data has been reset.');
   } catch (err) {
@@ -224,7 +221,7 @@ window.closeAdjustModal = () => document.getElementById('adjustBackdrop').classL
 window.maybeCloseAdj    = e  => { if (e.target.id === 'adjustBackdrop') window.closeAdjustModal(); };
 window.openSidebar      = () => { document.getElementById('sidebar').classList.add('open'); document.getElementById('overlay').classList.add('open'); };
 window.closeSidebar     = () => { document.getElementById('sidebar').classList.remove('open'); document.getElementById('overlay').classList.remove('open'); };
-window.logout           = () => { localStorage.removeItem('folo_session'); sessionStorage.clear(); window.location.replace('login.html'); };
+window.logout           = () => logoutUser();
 
 // ─── Boot ─────────────────────────────────────────────────────────────────────
-loadAccounts();
+if (await ensureAuth()) loadAccounts();
