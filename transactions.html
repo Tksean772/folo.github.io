@@ -135,10 +135,7 @@
   </div>
 
   <script type="module">
-    import { db } from './firebase-config.js';
-    import {
-      collection, getDocs, addDoc, updateDoc, doc, query, orderBy
-    } from 'https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore.js';
+    import { supabase, ensureAuth, logoutUser } from './supabase-config.js';
 
     // ─── Session guard ──────────────────────────────────────────────────────────
     const session = JSON.parse(localStorage.getItem('folo_session') || 'null');
@@ -157,9 +154,6 @@
     let currentPage = 1;
     const PER_PAGE  = 12;
 
-    const txnRef = () => collection(db, 'users', session.user.id, 'transactions');
-    const accRef = () => collection(db, 'users', session.user.id, 'accounts');
-
     function fmt(amount) {
       return new Intl.NumberFormat('en-US', {
         style: 'currency', currency: session.user.currency || 'USD'
@@ -173,13 +167,16 @@
     // ─── Load ───────────────────────────────────────────────────────────────────
     async function loadTransactions() {
       try {
-        const [accSnap, txnSnap] = await Promise.all([
-          getDocs(accRef()),
-          getDocs(query(txnRef(), orderBy('transaction_date', 'desc')))
+        const [accRes, txnRes] = await Promise.all([
+          supabase.from('accounts').select('*'),
+          supabase.from('transactions').select('*').order('transaction_date', { ascending: false })
         ]);
+        if (accRes.error) throw accRes.error;
+        if (txnRes.error) throw txnRes.error;
 
-        appData.accounts     = accSnap.docs.map(d => ({ id: d.id, ...d.data() }));
-        appData.transactions = txnSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+        appData.accounts     = accRes.data;
+        // The rest of this page uses camelCase `accountId`
+        appData.transactions = txnRes.data.map(t => ({ ...t, accountId: t.account_id }));
 
         updateSidebar();
         populateFilters();
@@ -206,29 +203,31 @@
       try {
         if (editId) {
           // Update existing
-          await updateDoc(doc(db, 'users', session.user.id, 'transactions', editId), {
+          const { error } = await supabase.from('transactions').update({
             description: desc,
             amount: type === 'expense' ? -Math.abs(amount) : Math.abs(amount),
-            type, category, accountId, transaction_date: transactionDate
-          });
+            type, category, account_id: accountId, transaction_date: transactionDate
+          }).eq('id', editId);
+          if (error) throw error;
           // Also update the account balance for the edited account
         } else {
           // Add new
           const finalAmount = type === 'expense' ? -Math.abs(amount) : Math.abs(amount);
-          await addDoc(txnRef(), {
+          const { error } = await supabase.from('transactions').insert({
             description: desc,
             amount: finalAmount,
             type, category,
-            accountId,
-            transaction_date: transactionDate,
-            createdAt: new Date().toISOString()
+            account_id: accountId,
+            transaction_date: transactionDate
           });
+          if (error) throw error;
 
           // Update the account balance
           const account = appData.accounts.find(a => a.id === accountId);
           if (account) {
             const newBalance = Number(account.balance || 0) + finalAmount;
-            await updateDoc(doc(db, 'users', session.user.id, 'accounts', accountId), { balance: newBalance });
+            const { error: balErr } = await supabase.from('accounts').update({ balance: newBalance }).eq('id', accountId);
+            if (balErr) throw balErr;
           }
         }
 
@@ -385,14 +384,14 @@
     window.maybeClose   = e  => { if (e.target.id === 'modalBackdrop') window.closeModal(); };
     window.openSidebar  = () => { document.getElementById('sidebar').classList.add('open'); document.getElementById('overlay').classList.add('open'); };
     window.closeSidebar = () => { document.getElementById('sidebar').classList.remove('open'); document.getElementById('overlay').classList.remove('open'); };
-    window.logout       = () => { localStorage.removeItem('folo_session'); sessionStorage.clear(); window.location.replace('login.html'); };
+    window.logout       = () => logoutUser();
 
     function updateSidebar() {
       document.getElementById('sidebarName').textContent = session.user.name || 'You';
       document.getElementById('sidebarAvatar').textContent = (session.user.name || 'Y').charAt(0).toUpperCase();
     }
 
-    loadTransactions();
+    if (await ensureAuth()) loadTransactions();
   </script>
 
 </body>
