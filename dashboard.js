@@ -1,8 +1,5 @@
-// ─── Firestore imports ────────────────────────────────────────────────────────
-import { db } from './firebase-config.js';
-import {
-  collection, getDocs, query, orderBy, limit
-} from 'https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore.js';
+// ─── Supabase import ──────────────────────────────────────────────────────────
+import { supabase, ensureAuth, logoutUser } from './supabase-config.js';
 
 // ─── Session guard ────────────────────────────────────────────────────────────
 const session = JSON.parse(localStorage.getItem('folo_session') || 'null');
@@ -19,16 +16,16 @@ let appData = { accounts: [], transactions: [], budgets: [] };
 // ─── Load all data ────────────────────────────────────────────────────────────
 async function fetchAllData() {
   try {
-    const uid = session.user.id;
-    const [accSnap, txnSnap, budgetSnap] = await Promise.all([
-      getDocs(collection(db, 'users', uid, 'accounts')),
-      getDocs(query(collection(db, 'users', uid, 'transactions'), orderBy('transaction_date', 'desc'))),
-      getDocs(collection(db, 'users', uid, 'budgets'))
+    const [accRes, txnRes, budgetRes] = await Promise.all([
+      supabase.from('accounts').select('*'),
+      supabase.from('transactions').select('*').order('transaction_date', { ascending: false }),
+      supabase.from('budgets').select('*')
     ]);
+    for (const r of [accRes, txnRes, budgetRes]) if (r.error) throw r.error;
 
-    appData.accounts     = accSnap.docs.map(d => ({ id: d.id, ...d.data() }));
-    appData.transactions = txnSnap.docs.map(d => ({ id: d.id, ...d.data() }));
-    appData.budgets      = budgetSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+    appData.accounts     = accRes.data;
+    appData.transactions = txnRes.data;
+    appData.budgets      = budgetRes.data;
 
     renderDashboard();
     updateSidebar();
@@ -166,7 +163,7 @@ function updateSidebar() {
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 window.openSidebar  = () => { document.getElementById('sidebar').classList.add('open'); document.getElementById('overlay').classList.add('open'); };
 window.closeSidebar = () => { document.getElementById('sidebar').classList.remove('open'); document.getElementById('overlay').classList.remove('open'); };
-window.logout       = () => { localStorage.removeItem('folo_session'); sessionStorage.clear(); window.location.replace('login.html'); };
+window.logout       = () => logoutUser();
 
 // ─── Boot ─────────────────────────────────────────────────────────────────────
-fetchAllData();
+if (await ensureAuth()) fetchAllData();
