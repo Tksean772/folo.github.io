@@ -1,8 +1,5 @@
-// ─── Firestore imports ────────────────────────────────────────────────────────
-import { db } from './firebase-config.js';
-import {
-  collection, doc, getDocs, addDoc, query, orderBy
-} from 'https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore.js';
+// ─── Supabase import ──────────────────────────────────────────────────────────
+import { supabase, ensureAuth, logoutUser } from './supabase-config.js';
 
 // ─── Session guard ────────────────────────────────────────────────────────────
 const session = JSON.parse(localStorage.getItem('folo_session') || 'null');
@@ -18,19 +15,18 @@ let budgets = [];
 let transactions = [];
 const BUDGET_CATEGORIES = ['Food', 'Transport', 'Housing', 'Utilities', 'Healthcare', 'Entertainment', 'Shopping', 'Education', 'Savings', 'Other'];
 
-const budgetsRef      = () => collection(db, 'users', session.user.id, 'budgets');
-const transactionsRef = () => collection(db, 'users', session.user.id, 'transactions');
-
 // ─── Load ─────────────────────────────────────────────────────────────────────
 async function loadBudgets() {
   try {
-    const [budgetSnap, txnSnap] = await Promise.all([
-      getDocs(budgetsRef()),
-      getDocs(query(transactionsRef(), orderBy('transaction_date', 'desc')))
+    const [budgetRes, txnRes] = await Promise.all([
+      supabase.from('budgets').select('*'),
+      supabase.from('transactions').select('*').order('transaction_date', { ascending: false })
     ]);
+    if (budgetRes.error) throw budgetRes.error;
+    if (txnRes.error) throw txnRes.error;
 
-    budgets      = budgetSnap.docs.map(d => ({ id: d.id, ...d.data() }));
-    transactions = txnSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+    budgets      = budgetRes.data;
+    transactions = txnRes.data;
 
     populateCategoryOptions();
     renderBudgets();
@@ -56,12 +52,12 @@ window.saveBudget = async function() {
   }
 
   try {
-    await addDoc(budgetsRef(), {
+    const { error } = await supabase.from('budgets').insert({
       category:     cat,
       amount_limit: limit,
-      period:       'monthly',
-      createdAt:    new Date().toISOString()
+      period:       'monthly'
     });
+    if (error) throw error;
     closeModal();
     document.getElementById('fLimit').value = '';
     await loadBudgets();
@@ -157,7 +153,7 @@ window.closeModal   = () => document.getElementById('modalBackdrop').classList.r
 window.maybeClose   = e  => { if (e.target.id === 'modalBackdrop') window.closeModal(); };
 window.openSidebar  = () => { document.getElementById('sidebar').classList.add('open');  document.getElementById('overlay').classList.add('open'); };
 window.closeSidebar = () => { document.getElementById('sidebar').classList.remove('open'); document.getElementById('overlay').classList.remove('open'); };
-window.logout       = () => { localStorage.removeItem('folo_session'); sessionStorage.clear(); window.location.replace('login.html'); };
+window.logout       = () => logoutUser();
 
 // ─── Boot ─────────────────────────────────────────────────────────────────────
-loadBudgets();
+if (await ensureAuth()) loadBudgets();
